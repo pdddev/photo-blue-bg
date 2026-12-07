@@ -207,6 +207,8 @@ async function handleFile(file) {
       removeBg = (await import(LIB_URL)).removeBackground;
     }
     const blob = await removeBg(src, {
+      model: "small",
+      device: "cpu",
       output: { format: "image/png" },
       progress: (key, cur, total) => {
         if (key.startsWith("fetch")) {
