@@ -220,7 +220,8 @@ async function handleFile(file) {
         }
       },
     });
-    state.cutout = await createImageBitmap(blob);
+    setStatus("กำลังเก็บขอบ…");
+    state.cutout = cleanEdges(await createImageBitmap(blob));
     state.zoom = 1; state.panX = 0; state.panY = 0;
     $("zoom").value = 100; $("zoomVal").textContent = "100%";
     $("editWrap").classList.remove("hidden");
@@ -233,6 +234,73 @@ async function handleFile(file) {
   } finally {
     setBusy(false);
   }
+}
+
+/* ---------- เก็บขอบ: ลบสีพื้นหลังเดิมที่ติดอยู่ตามขอบผม/ตัว ---------- */
+function boxBlur(src, W, H, r) {
+  const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+  for (let y = 0; y < H; y++) {            // แนวนอน
+    let s = 0; const o = y * W;
+    for (let x = -r; x <= r; x++) s += src[o + Math.min(W - 1, Math.max(0, x))];
+    for (let x = 0; x < W; x++) {
+      tmp[o + x] = s;
+      s += src[o + Math.min(W - 1, x + r + 1)] - src[o + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < W; x++) {            // แนวตั้ง
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += tmp[Math.min(H - 1, Math.max(0, y)) * W + x];
+    for (let y = 0; y < H; y++) {
+      out[y * W + x] = s;
+      s += tmp[Math.min(H - 1, y + r + 1) * W + x] - tmp[Math.max(0, y - r) * W + x];
+    }
+  }
+  return out;
+}
+
+function cleanEdges(bmp) {
+  const W = bmp.width, H = bmp.height, N = W * H;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d");
+  ctx.drawImage(bmp, 0, 0);
+  const img = ctx.getImageData(0, 0, W, H), d = img.data;
+
+  // สีจากเนื้อในที่ทึบแสง (alpha สูง) ใช้แทนสีที่ขอบ
+  const wR = new Float32Array(N), wG = new Float32Array(N), wB = new Float32Array(N), w = new Float32Array(N);
+  // พิกเซลทึบที่อยู่ติดขอบ 2 px ก็มักมีสีพื้นหลังเดิมปน จึงไม่นับเป็นเนื้อใน
+  const m = new Float32Array(N);
+  for (let i = 0; i < N; i++) if (d[i * 4 + 3] < 255) m[i] = 1;
+  const nearEdge = boxBlur(m, W, H, 2);
+  for (let i = 0; i < N; i++) {
+    if (d[i * 4 + 3] === 255 && nearEdge[i] === 0) { w[i] = 1; wR[i] = d[i * 4]; wG[i] = d[i * 4 + 1]; wB[i] = d[i * 4 + 2]; }
+  }
+  const r = Math.max(3, Math.round(Math.min(W, H) * 0.012));
+  const bR = boxBlur(wR, W, H, r), bG = boxBlur(wG, W, H, r), bB = boxBlur(wB, W, H, r), bW = boxBlur(w, W, H, r);
+  // รอบที่ 2 รัศมีกว้างขึ้น สำหรับพิกเซลขอบที่อยู่ไกลจากเนื้อใน
+  const r2 = r * 4;
+  const cR = boxBlur(wR, W, H, r2), cG = boxBlur(wG, W, H, r2), cB = boxBlur(wB, W, H, r2), cW = boxBlur(w, W, H, r2);
+
+  for (let i = 0; i < N; i++) {
+    const a = d[i * 4 + 3];
+    if (a === 0 || w[i] === 1) continue;
+    if (a < 255) {
+      // ขอบให้คมขึ้นเล็กน้อย ตัดส่วนจาง ๆ ที่มักเป็นสีพื้นหลังเดิม
+      const a2 = Math.min(1, Math.max(0, (a / 255 - 0.12) / 0.8));
+      d[i * 4 + 3] = Math.round(a2 * 255);
+    }
+    if (bW[i] > 0.001) {
+      d[i * 4]     = bR[i] / bW[i];
+      d[i * 4 + 1] = bG[i] / bW[i];
+      d[i * 4 + 2] = bB[i] / bW[i];
+    } else if (cW[i] > 0.001) {
+      d[i * 4]     = cR[i] / cW[i];
+      d[i * 4 + 1] = cG[i] / cW[i];
+      d[i * 4 + 2] = cB[i] / cW[i];
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv;
 }
 
 async function downscale(file, maxSide) {
