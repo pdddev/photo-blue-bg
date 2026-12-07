@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>รูปติดบัตรพื้นหลังสีฟ้า</title>
+<style>
+  :root { --pri:#1f5faf; --bg:#f4f6fa; --card:#fff; --line:#dde3ec; --txt:#1d2533; --mut:#6b7585; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Sarabun","Noto Sans Thai",system-ui,sans-serif; background:var(--bg); color:var(--txt); }
+  header { background:var(--pri); color:#fff; padding:14px 18px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; font-size:13px; opacity:.85; }
+  main { max-width:1100px; margin:0 auto; padding:16px; display:grid; gap:16px; grid-template-columns:1fr; }
+  @media (min-width:900px){ main { grid-template-columns:minmax(0,1fr) 380px; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .card h2 { margin:0 0 12px; font-size:16px; }
+  label { font-size:14px; display:block; margin:10px 0 4px; }
+  select, input[type=number], input[type=text] { width:100%; padding:8px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .row { display:flex; gap:8px; align-items:flex-end; }
+  .row > * { flex:1; }
+  button { font:inherit; padding:10px 14px; border-radius:6px; border:1px solid var(--pri); background:var(--pri); color:#fff; cursor:pointer; }
+  button.sec { background:#fff; color:var(--pri); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .hint { font-size:12px; color:var(--mut); margin-top:4px; }
+  .hidden { display:none !important; }
+  #drop { border:2px dashed var(--line); border-radius:10px; padding:28px; text-align:center; cursor:pointer; }
+  #drop:hover { border-color:var(--pri); }
+  #status { margin-top:10px; font-size:14px; }
+  progress { width:100%; }
+  .stage { display:flex; justify-content:center; align-items:center; background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/16px 16px; border-radius:8px; padding:12px; min-height:300px; }
+  #preview { max-width:100%; max-height:62vh; box-shadow:0 2px 10px rgba(0,0,0,.25); touch-action:none; cursor:grab; }
+  #preview.drag { cursor:grabbing; }
+  .swatches { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .sw { width:34px; height:34px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px var(--line); cursor:pointer; padding:0; }
+  .sw.on { box-shadow:0 0 0 3px var(--pri); }
+  input[type=color] { width:40px; height:34px; border:none; padding:0; background:none; cursor:pointer; }
+  input[type=range] { width:100%; }
+  .info { font-size:13px; background:#eef3fb; border-radius:6px; padding:8px; margin-top:8px; }
+  .warn { background:#fff4e0; }
+  #sheetPrev { max-width:100%; border:1px solid var(--line); margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>รูปติดบัตรพื้นหลังสีฟ้า</h1>
+  <p>ลบพื้นหลังด้วย AI ในเบราว์เซอร์ — รูปไม่ถูกส่งขึ้นเซิร์ฟเวอร์</p>
+</header>
+
+<main>
+  <!-- ซ้าย: อัปโหลด + พรีวิว -->
+  <section class="card">
+    <h2>1. เลือกรูป</h2>
+    <div id="drop">
+      แตะหรือคลิกเพื่อเลือกรูป / ถ่ายรูป<br><span class="hint">หรือลากไฟล์มาวางที่นี่ (.jpg / .png)</span>
+      <input id="file" type="file" accept="image/*" class="hidden">
+    </div>
+    <div id="status"></div>
+    <progress id="prog" class="hidden" max="100" value="0"></progress>
+
+    <div id="editWrap" class="hidden">
+      <h2 style="margin-top:16px">2. ปรับตำแหน่ง</h2>
+      <div class="stage"><canvas id="preview"></canvas></div>
+      <div class="hint">ลากรูปเพื่อเลื่อนตำแหน่ง · ใช้แถบซูมหรือล้อเมาส์เพื่อย่อ/ขยาย</div>
+      <label>ซูม <span id="zoomVal">100%</span></label>
+      <input id="zoom" type="range" min="50" max="300" value="100">
+      <div class="btns"><button class="sec" id="resetPos">รีเซ็ตตำแหน่ง</button></div>
+    </div>
+  </section>
+
+  <!-- ขวา: ตั้งค่า + ดาวน์โหลด -->
+  <section class="card">
+    <h2>ขนาดรูป</h2>
+    <select id="sizePreset">
+      <option value="25x35">1 นิ้ว (2.5 × 3.5 ซม.)</option>
+      <option value="30x40" selected>1.5 นิ้ว (3 × 4 ซม.)</option>
+      <option value="35x42">1.5 นิ้ว (3.5 × 4.2 ซม.)</option>
+      <option value="40x60">2 นิ้ว (4 × 6 ซม.)</option>
+      <option value="custom">กำหนดเอง</option>
+    </select>
+    <div id="customBox" class="hidden">
+      <div class="row">
+        <div><label>กว้าง</label><input id="cw" type="number" min="0.1" step="0.1" value="3"></div>
+        <div><label>สูง</label><input id="ch" type="number" min="0.1" step="0.1" value="4"></div>
+        <div><label>หน่วย</label>
+          <select id="cu"><option value="cm">ซม.</option><option value="in">นิ้ว</option><option value="px">พิกเซล</option></select>
+        </div>
+      </div>
+    </div>
+    <label>ความละเอียด (DPI)</label>
+    <input id="dpi" type="number" min="72" max="1200" step="1" value="300">
+    <div class="info" id="sizeInfo"></div>
+
+    <h2 style="margin-top:18px">สีพื้นหลัง</h2>
+    <div class="swatches" id="swatches">
+      <button class="sw" data-c="#a9cdf0" title="ฟ้าอ่อน"></button>
+      <button class="sw on" data-c="#4a90d9" title="ฟ้ามาตรฐาน"></button>
+      <button class="sw" data-c="#2f74c0" title="ฟ้ากลาง"></button>
+      <button class="sw" data-c="#1f5faf" title="ฟ้าเข้ม"></button>
+      <input id="color" type="color" value="#4a90d9" title="เลือกเฉดเอง">
+      <span id="colorHex" class="hint">#4a90d9</span>
+    </div>
+
+    <h2 style="margin-top:18px">3. ดาวน์โหลดรูปเดี่ยว</h2>
+    <div class="row">
+      <div><label>ประเภทไฟล์</label>
+        <select id="fmt"><option value="jpg">.jpg</option><option value="png">.png</option></select>
+      </div>
+      <div><label>ขนาดไฟล์สูงสุด (KB)</label>
+        <input id="maxKB" type="number" min="1" step="1" placeholder="ไม่จำกัด">
+      </div>
+    </div>
+    <div class="hint" id="kbHint">ใช้กับ .jpg เท่านั้น ระบบจะลดคุณภาพให้ไม่เกินขนาดที่กำหนด</div>
+    <div class="btns"><button id="dlSingle" disabled>ดาวน์โหลดรูป</button></div>
+    <div class="info hidden" id="singleInfo"></div>
+
+    <h2 style="margin-top:18px">แผ่นพิมพ์หลายรูป</h2>
+    <label>ขนาดกระดาษ</label>
+    <select id="paper">
+      <option value="102x152">4 × 6 นิ้ว (โฟโต้)</option>
+      <option value="210x297">A4</option>
+    </select>
+    <div class="info" id="sheetInfo"></div>
+    <div class="btns"><button id="dlSheet" disabled>ดาวน์โหลดแผ่นพิมพ์ (.jpg)</button></div>
+    <canvas id="sheetPrev" class="hidden"></canvas>
+  </section>
+</main>
+
+<script type="module">
+const LIB_URL = "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm";
+const $ = id => document.getElementById(id);
+
+const state = {
+  cutout: null,          // ImageBitmap ของคนที่ลบพื้นหลังแล้ว
+  color: "#4a90d9",
+  zoom: 1, panX: 0, panY: 0,   // pan เป็นสัดส่วนของกว้าง/สูงกรอบ
+};
+
+/* ---------- ขนาด ---------- */
+function getSize() {
+  const dpi = Math.max(72, +$("dpi").value || 300);
+  let wmm, hmm, wpx, hpx;
+  const p = $("sizePreset").value;
+  if (p !== "custom") {
+    const [w, h] = p.split("x").map(Number);
+    wmm = w; hmm = h;
+  } else {
+    const w = +$("cw").value || 1, h = +$("ch").value || 1, u = $("cu").value;
+    if (u === "cm") { wmm = w * 10; hmm = h * 10; }
+    else if (u === "in") { wmm = w * 25.4; hmm = h * 25.4; }
+    else { wpx = Math.round(w); hpx = Math.round(h); wmm = wpx / dpi * 25.4; hmm = hpx / dpi * 25.4; }
+  }
+  if (!wpx) { wpx = Math.round(wmm / 25.4 * dpi); hpx = Math.round(hmm / 25.4 * dpi); }
+  return { wmm, hmm, wpx: Math.max(1, wpx), hpx: Math.max(1, hpx), dpi };
+}
+
+function updateSizeInfo() {
+  const s = getSize();
+  $("sizeInfo").textContent =
+    `${(s.wmm/10).toFixed(2)} × ${(s.hmm/10).toFixed(2)} ซม. = ${s.wpx} × ${s.hpx} พิกเซล ที่ ${s.dpi} DPI`;
+}
+
+/* ---------- วาดรูป ---------- */
+function drawPhoto(ctx, W, H) {
+  ctx.fillStyle = state.color;
+  ctx.fillRect(0, 0, W, H);
+  const img = state.cutout;
+  if (!img) return;
+  const base = Math.max(W / img.width, H / img.height);   // เต็มกรอบ
+  const s = base * state.zoom;
+  const dw = img.width * s, dh = img.height * s;
+  const x = W / 2 - dw / 2 + state.panX * W;
+  const y = H / 2 - dh / 2 + state.panY * H;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, x, y, dw, dh);
+}
+
+function renderPreview() {
+  const s = getSize();
+  const cv = $("preview");
+  const k = Math.min(1, 800 / Math.max(s.wpx, s.hpx));   // จำกัดความละเอียดพรีวิว
+  cv.width = Math.round(s.wpx * k); cv.height = Math.round(s.hpx * k);
+  drawPhoto(cv.getContext("2d"), cv.width, cv.height);
+}
+
+function makePhotoCanvas() {
+  const s = getSize();
+  const cv = document.createElement("canvas");
+  cv.width = s.wpx; cv.height = s.hpx;
+  drawPhoto(cv.getContext("2d"), cv.width, cv.height);
+  return cv;
+}
+
+function refreshAll() { updateSizeInfo(); renderPreview(); updateSheetInfo(); $("singleInfo").classList.add("hidden"); }
+
+/* ---------- อัปโหลด + ลบพื้นหลัง ---------- */
+let removeBg = null;
+async function handleFile(file) {
+  if (!file || !file.type.startsWith("image/")) { setStatus("กรุณาเลือกไฟล์รูปภาพ"); return; }
+  setBusy(true);
+  try {
+    setStatus("กำลังเตรียมรูป…");
+    const src = await downscale(file, 1600);
+    if (!removeBg) {
+      setStatus("กำลังโหลดโมเดล AI (ครั้งแรกอาจใช้เวลาสักครู่)…");
+      removeBg = (await import(LIB_URL)).removeBackground;
+    }
+    const blob = await removeBg(src, {
+      output: { format: "image/png" },
+      progress: (key, cur, total) => {
+        if (key.startsWith("fetch")) {
+          setProgress(total ? cur / total * 100 : 0);
+          setStatus("กำลังดาวน์โหลดโมเดล AI…");
+        } else {
+          setProgress(null);
+          setStatus("กำลังลบพื้นหลัง…");
+        }
+      },
+    });
+    state.cutout = await createImageBitmap(blob);
+    state.zoom = 1; state.panX = 0; state.panY = 0;
+    $("zoom").value = 100; $("zoomVal").textContent = "100%";
+    $("editWrap").classList.remove("hidden");
+    $("dlSingle").disabled = false; $("dlSheet").disabled = false;
+    setStatus("เรียบร้อย — ปรับตำแหน่งและขนาดได้ตามต้องการ");
+    refreshAll()
