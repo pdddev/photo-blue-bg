@@ -52,10 +52,10 @@
   <!-- ซ้าย: อัปโหลด + พรีวิว -->
   <section class="card">
     <h2>1. เลือกรูป</h2>
-    <div id="drop">
+    <label id="drop" for="file" style="display:block">
       แตะหรือคลิกเพื่อเลือกรูป / ถ่ายรูป<br><span class="hint">หรือลากไฟล์มาวางที่นี่ (.jpg / .png)</span>
-      <input id="file" type="file" accept="image/*" class="hidden">
-    </div>
+    </label>
+    <input id="file" type="file" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden">
     <div id="status"></div>
     <progress id="prog" class="hidden" max="100" value="0"></progress>
 
@@ -224,4 +224,201 @@ async function handleFile(file) {
     $("editWrap").classList.remove("hidden");
     $("dlSingle").disabled = false; $("dlSheet").disabled = false;
     setStatus("เรียบร้อย — ปรับตำแหน่งและขนาดได้ตามต้องการ");
-    refreshAll()
+    refreshAll();
+  } catch (e) {
+    console.error(e);
+    setStatus("เกิดข้อผิดพลาด: " + (e.message || e) + " (ต้องเชื่อมต่ออินเทอร์เน็ตเพื่อโหลดโมเดลครั้งแรก)");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function downscale(file, maxSide) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+  cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height);
+  return await new Promise(r => cv.toBlob(r, "image/png"));
+}
+
+function setStatus(t) { $("status").textContent = t; }
+function setProgress(v) {
+  const p = $("prog");
+  if (v === null) p.removeAttribute("value"); else p.value = v;
+}
+function setBusy(b) {
+  $("prog").classList.toggle("hidden", !b);
+  $("drop").style.pointerEvents = b ? "none" : "";
+}
+
+$("file").addEventListener("change", e => { handleFile(e.target.files[0]); e.target.value = ""; });
+$("drop").addEventListener("dragover", e => e.preventDefault());
+$("drop").addEventListener("drop", e => { e.preventDefault(); handleFile(e.dataTransfer.files[0]); });
+
+/* ---------- ลาก / ซูม ---------- */
+const pv = $("preview");
+let drag = null;
+pv.addEventListener("pointerdown", e => {
+  drag = { x: e.clientX, y: e.clientY, px: state.panX, py: state.panY };
+  pv.setPointerCapture(e.pointerId); pv.classList.add("drag");
+});
+pv.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const r = pv.getBoundingClientRect();
+  state.panX = drag.px + (e.clientX - drag.x) / r.width;
+  state.panY = drag.py + (e.clientY - drag.y) / r.height;
+  renderPreview();
+});
+const endDrag = () => { if (drag) { drag = null; pv.classList.remove("drag"); updateSheetInfo(); } };
+pv.addEventListener("pointerup", endDrag);
+pv.addEventListener("pointercancel", endDrag);
+pv.addEventListener("wheel", e => {
+  e.preventDefault();
+  setZoom(state.zoom * (e.deltaY < 0 ? 1.05 : 1 / 1.05));
+}, { passive: false });
+
+function setZoom(z) {
+  z = Math.min(3, Math.max(0.5, z));
+  state.zoom = z;
+  $("zoom").value = Math.round(z * 100);
+  $("zoomVal").textContent = Math.round(z * 100) + "%";
+  renderPreview();
+}
+$("zoom").addEventListener("input", e => setZoom(e.target.value / 100));
+$("zoom").addEventListener("change", updateSheetInfo);
+$("resetPos").addEventListener("click", () => { state.panX = 0; state.panY = 0; setZoom(1); updateSheetInfo(); });
+
+/* ---------- สี ---------- */
+function setColor(c) {
+  state.color = c;
+  $("color").value = c; $("colorHex").textContent = c;
+  document.querySelectorAll(".sw").forEach(b => b.classList.toggle("on", b.dataset.c === c));
+  refreshAll();
+}
+document.querySelectorAll(".sw").forEach(b => {
+  b.style.background = b.dataset.c;
+  b.addEventListener("click", () => setColor(b.dataset.c));
+});
+$("color").addEventListener("input", e => setColor(e.target.value));
+
+/* ---------- ตั้งค่าขนาด ---------- */
+$("sizePreset").addEventListener("change", () => {
+  $("customBox").classList.toggle("hidden", $("sizePreset").value !== "custom");
+  refreshAll();
+});
+["cw", "ch", "cu", "dpi", "paper"].forEach(id => $(id).addEventListener("input", refreshAll));
+$("fmt").addEventListener("change", () => {
+  const png = $("fmt").value === "png";
+  $("maxKB").disabled = png;
+  $("kbHint").textContent = png ? "ไฟล์ .png ไม่สามารถบีบอัดตามขนาดที่กำหนดได้ — เลือก .jpg หากต้องจำกัดขนาดไฟล์"
+                                : "ใช้กับ .jpg เท่านั้น ระบบจะลดคุณภาพให้ไม่เกินขนาดที่กำหนด";
+});
+
+/* ---------- ส่งออกไฟล์ ---------- */
+const toBlob = (cv, type, q) => new Promise(r => cv.toBlob(r, type, q));
+
+// เขียนค่า DPI ลงหัวไฟล์ JPEG (JFIF) เพื่อให้พิมพ์ออกมาได้ขนาดจริง
+async function setJpegDpi(blob, dpi) {
+  const b = new Uint8Array(await blob.arrayBuffer());
+  const isJfif = b[2] === 0xFF && b[3] === 0xE0 && b[6] === 0x4A && b[7] === 0x46 && b[8] === 0x49 && b[9] === 0x46 && b[10] === 0;
+  if (isJfif) { b[13] = 1; b[14] = dpi >> 8; b[15] = dpi & 255; b[16] = dpi >> 8; b[17] = dpi & 255; }
+  return new Blob([b], { type: "image/jpeg" });
+}
+
+async function jpegUnder(cv, maxBytes) {
+  let best = await toBlob(cv, "image/jpeg", 0.95);
+  if (!maxBytes || best.size <= maxBytes) return { blob: best, q: 0.95, ok: true };
+  let lo = 0.05, hi = 0.95, found = null;
+  for (let i = 0; i < 8; i++) {
+    const q = (lo + hi) / 2;
+    const b = await toBlob(cv, "image/jpeg", q);
+    if (b.size <= maxBytes) { found = { blob: b, q }; lo = q; } else { hi = q; }
+  }
+  if (found) return { ...found, ok: true };
+  return { blob: await toBlob(cv, "image/jpeg", 0.05), q: 0.05, ok: false };
+}
+
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+$("dlSingle").addEventListener("click", async () => {
+  const s = getSize();
+  const cv = makePhotoCanvas();
+  const info = $("singleInfo");
+  let blob, msg, warn = false;
+  if ($("fmt").value === "png") {
+    blob = await toBlob(cv, "image/png");
+    msg = "";
+  } else {
+    const kb = +$("maxKB").value;
+    const r = await jpegUnder(cv, kb > 0 ? kb * 1024 : 0);
+    blob = await setJpegDpi(r.blob, s.dpi);
+    msg = ` · คุณภาพ ${Math.round(r.q * 100)}%`;
+    if (!r.ok) { warn = true; msg += ` · ไม่สามารถลดให้ต่ำกว่า ${kb} KB ได้ ลองลดจำนวนพิกเซลหรือ DPI`; }
+  }
+  info.textContent = `${s.wpx} × ${s.hpx} px · ${(blob.size / 1024).toFixed(1)} KB${msg}`;
+  info.classList.remove("hidden"); info.classList.toggle("warn", warn);
+  download(blob, `photo_${s.wpx}x${s.hpx}.${$("fmt").value}`);
+});
+
+/* ---------- แผ่นพิมพ์ ---------- */
+const MARGIN = 4, GAP = 2;  // มม.
+function sheetLayout() {
+  const s = getSize();
+  let [pw, ph] = $("paper").value.split("x").map(Number);
+  const fit = (W, H) => {
+    const cols = Math.floor((W - 2 * MARGIN + GAP) / (s.wmm + GAP));
+    const rows = Math.floor((H - 2 * MARGIN + GAP) / (s.hmm + GAP));
+    return { cols: Math.max(0, cols), rows: Math.max(0, rows), W, H };
+  };
+  const a = fit(pw, ph), b = fit(ph, pw);  // แนวตั้ง / แนวนอน
+  const L = b.cols * b.rows > a.cols * a.rows ? b : a;
+  return { ...L, s };
+}
+
+function updateSheetInfo() {
+  const L = sheetLayout();
+  const n = L.cols * L.rows;
+  $("sheetInfo").textContent = n
+    ? `ได้ ${n} รูปต่อแผ่น (${L.cols} × ${L.rows}) · ${L.W > L.H ? "แนวนอน" : "แนวตั้ง"}`
+    : "ขนาดรูปใหญ่เกินกระดาษที่เลือก";
+  $("dlSheet").disabled = !state.cutout || !n;
+  if (state.cutout && n) drawSheet($("sheetPrev"), L, 0.25), $("sheetPrev").classList.remove("hidden");
+  else $("sheetPrev").classList.add("hidden");
+}
+
+function drawSheet(cv, L, scale = 1) {
+  const s = L.s, pxmm = s.dpi / 25.4 * scale;
+  cv.width = Math.round(L.W * pxmm); cv.height = Math.round(L.H * pxmm);
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+  const photo = makePhotoCanvas();
+  const gw = L.cols * s.wmm + (L.cols - 1) * GAP, gh = L.rows * s.hmm + (L.rows - 1) * GAP;
+  const ox = (L.W - gw) / 2, oy = (L.H - gh) / 2;
+  ctx.strokeStyle = "#bbb"; ctx.lineWidth = Math.max(1, scale * 2);
+  for (let r = 0; r < L.rows; r++) for (let c = 0; c < L.cols; c++) {
+    const x = (ox + c * (s.wmm + GAP)) * pxmm, y = (oy + r * (s.hmm + GAP)) * pxmm;
+    const w = s.wmm * pxmm, h = s.hmm * pxmm;
+    ctx.drawImage(photo, x, y, w, h);
+    ctx.strokeRect(x, y, w, h);   // เส้นสำหรับตัด
+  }
+}
+
+$("dlSheet").addEventListener("click", async () => {
+  const L = sheetLayout();
+  const cv = document.createElement("canvas");
+  drawSheet(cv, L, 1);
+  const blob = await setJpegDpi(await toBlob(cv, "image/jpeg", 0.95), L.s.dpi);
+  const name = $("paper").value === "210x297" ? "A4" : "4x6";
+  download(blob, `sheet_${name}_${L.cols * L.rows}pcs.jpg`);
+});
+
+refreshAll();
+</script>
+</body>
+</html>
